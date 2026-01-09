@@ -54,6 +54,9 @@ class GameViewModel(
     var correctAnswers by mutableIntStateOf(0)
         private set
     
+    // История вопросов в текущей игре для предотвращения повторов
+    private val questionHistory = mutableListOf<String>()
+    
     init {
         loadNextQuestion()
     }
@@ -62,8 +65,11 @@ class GameViewModel(
         gameState = GameState.Loading
         viewModelScope.launch {
             try {
-                val result = repository.generateQuestion(theme.name)
+                // Передаём историю вопросов для предотвращения повторов
+                val result = repository.generateQuestion(theme.name, questionHistory)
                 result.onSuccess { questionData ->
+                    // Добавляем новый вопрос в историю
+                    questionHistory.add(questionData.question)
                     gameState = GameState.Question(questionData, currentQuestionNumber)
                 }.onFailure { error ->
                     gameState = GameState.Error("Ошибка: ${error.message}")

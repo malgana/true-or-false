@@ -8,16 +8,39 @@ import kotlinx.coroutines.withContext
 
 class ClaudeRepository(private val apiService: ClaudeApiService) {
 
-    suspend fun generateQuestion(theme: String): Result<QuestionData> = withContext(Dispatchers.IO) {
+    suspend fun generateQuestion(theme: String, previousQuestions: List<String> = emptyList()): Result<QuestionData> = withContext(Dispatchers.IO) {
         try {
+            // Формируем список уже заданных вопросов
+            val previousQuestionsText = if (previousQuestions.isNotEmpty()) {
+                "\n\nУЖЕ ЗАДАННЫЕ ВОПРОСЫ (НЕ ПОВТОРЯЙ ИХ!):\n" + 
+                previousQuestions.mapIndexed { index, q -> "${index + 1}. $q" }.joinToString("\n")
+            } else {
+                ""
+            }
+            
+            // Выбираем случайный тип факта для разнообразия
+            val factTypes = listOf(
+                "исторический факт",
+                "научный факт", 
+                "факт из популярной культуры",
+                "географический факт",
+                "факт о животных или природе",
+                "технологический факт",
+                "спортивный факт",
+                "необычный или забавный факт"
+            )
+            val randomType = factTypes.random()
+            
             val prompt = """
-                Придумай интересный факт в стиле игры "Правда или Ложь" на тему "$theme".
+                Придумай интересный $randomType в стиле игры "Правда или Ложь" на тему "$theme".
                 
                 Требования:
                 1. Факт должен быть интересным и не очевидным
                 2. Сделай так чтобы было сложно угадать правда это или ложь
                 3. Факт должен быть понятен 14-летнему подростку
-                4. Ответь СТРОГО в следующем формате (это важно!):
+                4. ОБЯЗАТЕЛЬНО придумай НОВЫЙ факт, который отличается от всех предыдущих
+                5. Факт должен быть связан с темой "$theme", но подходи к теме креативно
+                6. Ответь СТРОГО в следующем формате (это важно!):
                 
                 ФАКТ: [текст факта]
                 ОТВЕТ: [ПРАВДА или ЛОЖЬ]
@@ -27,8 +50,9 @@ class ClaudeRepository(private val apiService: ClaudeApiService) {
                 ФАКТ: В Роблоксе можно получить бесплатные Робаксы просто войдя в игру каждый день
                 ОТВЕТ: ЛОЖЬ
                 ОБЪЯСНЕНИЕ: Роблокс не дает бесплатные Робаксы за ежедневный вход. Робаксы можно купить или получить через Premium подписку.
+                $previousQuestionsText
                 
-                Теперь придумай свой факт на тему "$theme":
+                Теперь придумай свой УНИКАЛЬНЫЙ факт на тему "$theme":
             """.trimIndent()
 
             val request = ClaudeRequest(
