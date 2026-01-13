@@ -9,6 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -26,73 +28,69 @@ import retrofit2.HttpException
 class SettingsViewModel(private val apiKeyManager: ApiKeyManager) : ViewModel() {
     var apiKey by mutableStateOf(apiKeyManager.getApiKey() ?: "")
         private set
-    
+
     var showApiKeyDialog by mutableStateOf(false)
         private set
-    
+
     var isLoading by mutableStateOf(false)
         private set
-    
+
     var errorMessage by mutableStateOf<String?>(null)
         private set
-    
+
     var successMessage by mutableStateOf<String?>(null)
         private set
-    
+
     fun updateApiKey(newKey: String) {
         apiKey = newKey
         errorMessage = null
     }
-    
+
     fun showChangeApiKeyDialog() {
         apiKey = apiKeyManager.getApiKey() ?: ""
         showApiKeyDialog = true
         errorMessage = null
         successMessage = null
     }
-    
+
     fun hideChangeApiKeyDialog() {
         showApiKeyDialog = false
         errorMessage = null
     }
-    
+
     fun saveApiKey() {
         viewModelScope.launch {
-            // Базовая проверка формата
             if (apiKey.isBlank()) {
                 errorMessage = "Пожалуйста, введите API ключ"
                 return@launch
             }
-            
+
             if (!apiKey.startsWith("sk-ant-")) {
                 errorMessage = "API ключ должен начинаться с 'sk-ant-'"
                 return@launch
             }
-            
+
             isLoading = true
             errorMessage = null
-            
+
             try {
-                // Полная проверка - отправляем тестовый запрос к Claude
                 val trimmedKey = apiKey.trim()
                 val apiService = ClaudeApiService.create(trimmedKey)
-                val response = apiService.sendMessage(
+                apiService.sendMessage(
                     ClaudeRequest(
                         maxTokens = 16,
                         messages = listOf(Message(role = "user", content = "Hi"))
                     )
                 )
-                
-                // Если дошли сюда - ключ работает!
+
                 apiKeyManager.saveApiKey(trimmedKey)
                 successMessage = "✅ API ключ проверен и сохранён!"
                 hideChangeApiKeyDialog()
-                
-            } catch (e: retrofit2.HttpException) {
-                // HTTP ошибка от сервера - читаем тело ответа
+
+            } catch (e: HttpException) {
                 val errorBody = e.response()?.errorBody()?.string() ?: "no body"
                 val code = e.code()
-                
+
                 errorMessage = when (code) {
                     401 -> "❌ Неверный ключ (401)\n$errorBody"
                     403 -> "❌ Доступ запрещён (403)\n$errorBody"
@@ -100,14 +98,22 @@ class SettingsViewModel(private val apiKeyManager: ApiKeyManager) : ViewModel() 
                     else -> "❌ HTTP $code\n$errorBody"
                 }
             } catch (e: Exception) {
-                // Другие ошибки (сеть и т.д.)
                 errorMessage = "❌ ${e.javaClass.simpleName}:\n${e.message}"
             } finally {
                 isLoading = false
             }
         }
     }
-    
+
+    fun deleteApiKey() {
+        viewModelScope.launch {
+            apiKeyManager.clearApiKey()
+            apiKey = ""
+            successMessage = "🗑️ API ключ удален"
+            hideChangeApiKeyDialog()
+        }
+    }
+
     fun clearMessages() {
         errorMessage = null
         successMessage = null
@@ -120,9 +126,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBackClick: () -> Unit
 ) {
-    // Показываем Snackbar для сообщений
     val snackbarHostState = remember { SnackbarHostState() }
-    
+
     LaunchedEffect(viewModel.successMessage) {
         viewModel.successMessage?.let { message ->
             snackbarHostState.showSnackbar(
@@ -132,7 +137,7 @@ fun SettingsScreen(
             viewModel.clearMessages()
         }
     }
-    
+
     LaunchedEffect(viewModel.errorMessage) {
         viewModel.errorMessage?.let { message ->
             if (!viewModel.showApiKeyDialog) {
@@ -144,7 +149,7 @@ fun SettingsScreen(
             }
         }
     }
-    
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -173,7 +178,6 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Секция API ключа
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -204,9 +208,9 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    
+
                     Spacer(modifier = Modifier.height(12.dp))
-                    
+
                     Button(
                         onClick = { viewModel.showChangeApiKeyDialog() },
                         modifier = Modifier.fillMaxWidth()
@@ -220,8 +224,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            
-            // Секция о приложении
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -259,8 +262,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            
-            // Информационная карточка
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -289,13 +291,13 @@ fun SettingsScreen(
             }
         }
     }
-    
-    // Диалог изменения API ключа
+
     if (viewModel.showApiKeyDialog) {
         ChangeApiKeyDialog(
             viewModel = viewModel,
             onDismiss = { viewModel.hideChangeApiKeyDialog() },
-            onSave = { viewModel.saveApiKey() }
+            onSave = { viewModel.saveApiKey() },
+            onDelete = { viewModel.deleteApiKey() }
         )
     }
 }
@@ -304,33 +306,52 @@ fun SettingsScreen(
 fun ChangeApiKeyDialog(
     viewModel: SettingsViewModel,
     onDismiss: () -> Unit,
-    onSave: () -> Unit
+    onSave: () -> Unit,
+    onDelete: () -> Unit
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
-    
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Key,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Изменить API ключ")
-            }
-        },
-        text = {
-            Column {
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Box {
+                Column(
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    // Отступ сверху для крестика
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Заголовок
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Изменить API ключ",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                // Описание
                 Text(
-                    text = "Введите новый API ключ Claude:",
+                    text = "Введите новый API ключ Claude или удалите текущий.",
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(bottom = 16.dp)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Поле ввода
                 OutlinedTextField(
                     value = viewModel.apiKey,
                     onValueChange = { viewModel.updateApiKey(it) },
@@ -367,31 +388,64 @@ fun ChangeApiKeyDialog(
                     },
                     singleLine = true
                 )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onSave,
-                enabled = !viewModel.isLoading
-            ) {
-                if (viewModel.isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text("Сохранить")
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Кнопки внизу: Удалить слева, Сохранить справа
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Удалить - деструктивная кнопка слева
+                    TextButton(
+                        onClick = onDelete,
+                        enabled = !viewModel.isLoading,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Удалить")
+                    }
+
+                    // Сохранить - основная кнопка справа
+                    Button(
+                        onClick = onSave,
+                        enabled = !viewModel.isLoading && viewModel.apiKey.isNotBlank()
+                    ) {
+                        if (viewModel.isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text("Сохранить")
+                        }
+                    }
+                }
+                }
+
+                // Крестик в правом верхнем углу в кружке
+                Surface(
+                    onClick = onDismiss,
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Закрыть",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !viewModel.isLoading
-            ) {
-                Text("Отмена")
-            }
         }
-    )
+    }
 }

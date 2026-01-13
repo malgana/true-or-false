@@ -1,5 +1,6 @@
 package com.example.ppoop8.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,15 +26,31 @@ class ApiKeyViewModel(private val apiKeyManager: ApiKeyManager) : ViewModel() {
     var apiKey by mutableStateOf("")
         private set
     
+    var hasApiKey by mutableStateOf(false)
+        private set
+    
     var isLoading by mutableStateOf(false)
         private set
     
     var errorMessage by mutableStateOf<String?>(null)
         private set
 
+    init {
+        hasApiKey = apiKeyManager.hasApiKey()
+    }
+
     fun updateApiKey(newKey: String) {
         apiKey = newKey
         errorMessage = null
+    }
+
+    fun deleteApiKey() {
+        viewModelScope.launch {
+            apiKeyManager.clearApiKey()
+            updateApiKey("")
+            hasApiKey = false
+            errorMessage = "Ключ удален"
+        }
     }
 
     fun saveApiKey(onSuccess: () -> Unit) {
@@ -65,6 +82,7 @@ class ApiKeyViewModel(private val apiKeyManager: ApiKeyManager) : ViewModel() {
                 
                 // Если дошли сюда - ключ работает!
                 apiKeyManager.saveApiKey(apiKey)
+                hasApiKey = true
                 onSuccess()
                 
             } catch (e: Exception) {
@@ -218,6 +236,26 @@ fun ApiKeyScreen(
                         text = "Проверить и сохранить",
                         style = MaterialTheme.typography.titleMedium
                     )
+                }
+            }
+
+            if (viewModel.hasApiKey) {
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = { viewModel.deleteApiKey() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !viewModel.isLoading,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Удалить ключ"
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Удалить ключ")
                 }
             }
 
